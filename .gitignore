@@ -1,4 +1,6 @@
 /target/
+__pycache__/
+.venv/
 
 # Local environment and secrets
 .env
