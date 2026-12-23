@@ -30,7 +30,8 @@ class SharedPrefill:
         self.shape = (cfg.num_hidden_layers, 2, 1, cfg.num_key_value_heads,
                       block, cfg.hidden_size // cfg.num_attention_heads)
         self.size = torch.Size(self.shape).numel() * 4
-        if self.size > 16 * 1024 * 1024 - 65:
+        # PUT_CHILD includes two keys, a 13-byte header/length and a 32-byte digest.
+        if self.size > 16 * 1024 * 1024 - 77:
             raise ValueError("KV block exceeds frame limit, reduce block size")
         # Hash once per loaded model. Token IDs are chained separately in Rust.
         identity = ["qwen2-f32le-v1", self.shape, cfg.to_dict(),

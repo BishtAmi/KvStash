@@ -31,18 +31,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size = read_u32(&mut input)?;
     let count = read_u32(&mut input)?;
     let skip = read_u32(&mut input)?;
-    // PUT header + one key + blob length + integrity digest.
-    if size == 0 || size > kv_proto::MAX_FRAME_BYTES - 65 || count > 1_048_576 {
+    // PUT_CHILD header + parent and child keys + blob length + integrity digest.
+    if size == 0 || size > kv_proto::MAX_FRAME_BYTES - 77 || count > 1_048_576 {
         return Err("invalid token count or block size".into());
     }
     let tokens = (0..count)
         .map(|_| read_u32(&mut input).map(|n| n as u32))
         .collect::<io::Result<Vec<_>>>()?;
     let keys = chunk_keys(&fingerprint, &tokens, block)?;
-    let keys = keys.get(skip..).ok_or("invalid block offset")?;
+    let suffix = keys.get(skip..).ok_or("invalid block offset")?;
+    let mut parent = keys[..skip].last().copied();
     let mut client = Client::connect(&args[2]).await?;
     let mut output = io::stdout().lock();
-    for &key in keys {
+    for &key in suffix {
         // One block per frame keeps even long prefixes within the wire limit.
         if args[1] == "get" {
             let chunks = client.get(vec![key]).await?;
@@ -58,7 +59,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (digest, data) = value.split_at_mut(32);
             input.read_exact(data)?;
             digest.copy_from_slice(checksum(key, data).as_bytes());
-            client.put(vec![(key, Bytes::from(value))]).await?;
+            let value = Bytes::from(value);
+            if let Some(previous) = parent {
+                if !client.put_child(previous, key, value).await? {
+                    break;
+                }
+            } else {
+                client.put(vec![(key, value)]).await?;
+            }
+            parent = Some(key);
         }
     }
     output.flush()?;

@@ -10,6 +10,8 @@ const OP_PUT: u8 = 2;
 const OP_GET: u8 = 3;
 const OP_DELETE: u8 = 4;
 const OP_STATS: u8 = 5;
+const OP_PUT_CHILD: u8 = 6;
+const OP_SKIPPED: u8 = 0x86;
 const OP_HITS: u8 = 0x81;
 const OP_OK: u8 = 0x82;
 const OP_CHUNKS: u8 = 0x83;
@@ -37,6 +39,11 @@ pub enum ProtoError {
 pub enum Request {
     Lookup(Vec<ChunkKey>),
     Put(Vec<(ChunkKey, Bytes)>),
+    PutChild {
+        parent: ChunkKey,
+        key: ChunkKey,
+        value: Bytes,
+    },
     Get(Vec<ChunkKey>),
     Delete(Vec<ChunkKey>),
     Stats,
@@ -46,6 +53,7 @@ pub enum Request {
 pub enum Response {
     Hits(u32),
     Ok,
+    Skipped,
     Chunks(Vec<Option<Bytes>>),
     Deleted(u32),
     Stats { used_bytes: u64 },
@@ -160,6 +168,13 @@ impl RequestFrame {
                     put_blob(&mut buf, value)?;
                 }
             }
+            Request::PutChild { parent, key, value } => {
+                buf.put_u8(OP_PUT_CHILD);
+                buf.put_u64(self.request_id);
+                buf.extend_from_slice(parent.as_bytes());
+                buf.extend_from_slice(key.as_bytes());
+                put_blob(&mut buf, value)?;
+            }
             Request::Stats => {
                 buf.put_u8(OP_STATS);
                 buf.put_u64(self.request_id);
@@ -204,6 +219,11 @@ impl RequestFrame {
                 }
                 Request::Put(entries)
             }
+            OP_PUT_CHILD => Request::PutChild {
+                parent: take_key(&mut buf)?,
+                key: take_key(&mut buf)?,
+                value: take_blob(&mut buf)?,
+            },
             OP_STATS => Request::Stats,
             other => return Err(ProtoError::UnknownOperation(other)),
         };
@@ -223,6 +243,10 @@ impl ResponseFrame {
                 buf.put_u8(OP_HITS);
                 buf.put_u64(self.request_id);
                 buf.put_u32(*count);
+            }
+            Response::Skipped => {
+                buf.put_u8(OP_SKIPPED);
+                buf.put_u64(self.request_id);
             }
             Response::Ok => {
                 buf.put_u8(OP_OK);
@@ -276,6 +300,7 @@ impl ResponseFrame {
         let response = match op {
             OP_HITS => Response::Hits(take_u32(&mut buf)?),
             OP_OK => Response::Ok,
+            OP_SKIPPED => Response::Skipped,
             OP_CHUNKS => {
                 let count = take_count(&mut buf)?;
                 let mut chunks = Vec::with_capacity(count);
@@ -316,6 +341,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn child_write_and_skipped_response_roundtrip() {
+        let request = RequestFrame {
+            request_id: 5,
+            request: Request::PutChild {
+                parent: ChunkKey::from_bytes([1; 16]),
+                key: ChunkKey::from_bytes([2; 16]),
+                value: Bytes::from_static(b"child"),
+            },
+        };
+        assert_eq!(
+            RequestFrame::decode(request.encode().unwrap()).unwrap(),
+            request
+        );
+        let response = ResponseFrame {
+            request_id: 5,
+            response: Response::Skipped,
+        };
+        assert_eq!(
+            ResponseFrame::decode(response.encode().unwrap()).unwrap(),
+            response
+        );
+    }
+
+    #[test]
     fn request_roundtrip_preserves_id_and_payload() {
         let frame = RequestFrame {
             request_id: 42,
@@ -324,7 +373,10 @@ mod tests {
                 Bytes::from_static(b"hello"),
             )]),
         };
-        assert_eq!(RequestFrame::decode(frame.encode().unwrap()).unwrap(), frame);
+        assert_eq!(
+            RequestFrame::decode(frame.encode().unwrap()).unwrap(),
+            frame
+        );
     }
 
     #[test]
@@ -333,7 +385,10 @@ mod tests {
             request_id: 11,
             response: Response::Chunks(vec![None, Some(Bytes::new())]),
         };
-        assert_eq!(ResponseFrame::decode(frame.encode().unwrap()).unwrap(), frame);
+        assert_eq!(
+            ResponseFrame::decode(frame.encode().unwrap()).unwrap(),
+            frame
+        );
     }
 
     #[test]

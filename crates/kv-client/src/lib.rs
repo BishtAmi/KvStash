@@ -64,6 +64,20 @@ impl Client {
         }
     }
 
+    /// Returns false when the parent is missing or the new leaf was evicted.
+    pub async fn put_child(
+        &mut self,
+        parent: ChunkKey,
+        key: ChunkKey,
+        value: Bytes,
+    ) -> io::Result<bool> {
+        match self.call(Request::PutChild { parent, key, value }).await? {
+            Response::Ok => Ok(true),
+            Response::Skipped => Ok(false),
+            other => Err(unexpected_response(other)),
+        }
+    }
+
     pub async fn get(&mut self, keys: Vec<ChunkKey>) -> io::Result<Vec<Option<Bytes>>> {
         match self.call(Request::Get(keys)).await? {
             Response::Chunks(chunks) => Ok(chunks),

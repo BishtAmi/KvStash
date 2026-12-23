@@ -8,13 +8,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let original_tokens: Vec<u32> = (0..64).collect();
     let original_keys = chunk_keys(b"demo-model-v1", &original_tokens, 16)?;
+    let payload = Bytes::from(vec![42; 1024]);
     client
-        .put(
-            original_keys[..2]
-                .iter()
-                .map(|key| (*key, Bytes::from(vec![42; 1024])))
-                .collect(),
-        )
+        .put(vec![(original_keys[0], payload.clone())])
+        .await?;
+    client
+        .put_child(original_keys[0], original_keys[1], payload)
         .await?;
 
     let mut shared_tokens = original_tokens;
